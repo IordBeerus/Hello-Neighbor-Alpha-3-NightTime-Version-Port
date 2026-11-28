@@ -9,7 +9,7 @@ An unofficial WebAssembly + WebGPU port of *Hello Neighbor Alpha 3* (the NightTi
 | file | what it is |
 |---|---|
 | `index.html` | page shell: canvas and render size, frame counter, stall supervisor |
-| `game.js` | Emscripten runtime plus the port runtime (content streaming, saves, debug panel, WebGPU bridge) |
+| `game.js` | Emscripten runtime plus the port runtime (content streaming, saves, WebGPU bridge) |
 | `game.wasm.0` … `game.wasm.9` | the recompiled game, ~226 MB in 24 MiB parts, streamed straight into `WebAssembly.instantiateStreaming` |
 | `coi-sw.js` | service worker that adds the cross-origin isolation headers when the host cannot |
 | `_headers` | the same headers for Netlify / Cloudflare Pages |
