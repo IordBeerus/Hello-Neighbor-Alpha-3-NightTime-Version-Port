@@ -208,11 +208,14 @@
 </script>
 <script>
   window.uewMem64Ok = WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 0]));
-  if (!uewMem64Ok) status.textContent = "This game needs 64-bit WebAssembly memory (memory64): use a current Chrome, Edge or Brave.";
+  try { window.uewSharedMem64 = WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 4, 1, 7, 1, 1])); }
+  catch (e) { window.uewSharedMem64 = false; }
+  if (!window.uewMem64Ok) status.textContent = "This game needs 64-bit WebAssembly memory (memory64): use a current Chrome, Edge or Brave.";
+  else if (!window.uewSharedMem64) status.textContent = "This game needs shared 64-bit WebAssembly memory (real threads), which this browser does not have: use a current Chrome, Edge or Brave.";
 </script>
 <script>
   // real threads: start once the page is cross-origin isolated (headers from the host, or coi-sw.js)
-  if (!window.uewMem64Ok) {}
+  if (!window.uewMem64Ok || !window.uewSharedMem64) {}
   else if (self.crossOriginIsolated) document.write('<script src="game.js"><\/script>');
   else if (navigator.serviceWorker && window.isSecureContext) {
     status.textContent = "Setting up threads…";

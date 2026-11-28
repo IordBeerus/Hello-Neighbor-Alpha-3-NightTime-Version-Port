@@ -7345,7 +7345,11 @@ function _uewg_buffer_write(id, offset, ptr, size) {
   if (!b) return;
   const n = Math.min((size + 3) & ~3, b.size - offset);
   if (n > 0) {
-    g.queue.writeBuffer(b, offset, (growMemViews(), HEAPU8), ptr, n);
+    // Firefox refuses a view of the whole wasm memory once that memory is larger than 2 GB, even though the
+    // offset and size arguments select a small range: hand it a view of just the bytes being uploaded
+    const end = Math.min(ptr + n, (growMemViews(), HEAPU8).length);
+    if (end <= ptr) return;
+    g.queue.writeBuffer(b, offset, (growMemViews(), HEAPU8).subarray(ptr, end), 0, end - ptr);
     g.stat.write++;
     g.stat.writeBytes += n;
     g.queued(n);
