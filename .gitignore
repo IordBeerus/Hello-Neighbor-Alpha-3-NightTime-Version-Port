@@ -1,0 +1,7 @@
+# game content, generated from a retail install — see README, never commit it
+data/
+
+# precompressed copies made by the development server
+.gz/
+
+*.log
