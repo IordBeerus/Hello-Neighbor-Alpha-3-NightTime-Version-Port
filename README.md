@@ -35,7 +35,7 @@ build.build_wasm(port, opt="-O3", threads="real", renderer="webgpu",
 
 It reads the install, packs the files the game opens into `data/<id>` parts of 24 MiB, and writes `data/index.txt`; drop the result next to `index.html`. The builder itself is not part of this repository.
 
-The engine reads the content on demand in 1 MB blocks with a 128–256 MB cache, so the first minutes of play pull a few hundred MB and later reads mostly hit the cache. To serve `data/` from somewhere else, set `Module.uewDataUrl` to its URL before `game.js` loads.
+The engine reads the content on demand in 1 MB blocks with a 128–256 MB cache. Startup alone reads about 2.4 GB, and with the 128 MB cache a good part of that is re-read; on a local disk that is seconds, over a slow link it dominates the boot — see *Over the internet* below. To serve `data/` from somewhere else, set `Module.uewDataUrl` to its URL before `game.js` loads.
 
 ## Running it
 
@@ -71,10 +71,26 @@ Pass these in the URL:
 
 ## What to expect
 
-- **First frame after 75–95 s.** The wasm compiles while it downloads, then the game loads its content. The status line shows the phases.
+- **First frame after 75–100 s on localhost** (98 s in the measured run). The wasm compiles while it downloads, then the game loads its content. The status line shows the phases.
 - **7–9 fps at 848×480** on the development machine. Guest code runs on the CPU inside wasm, so the frame rate is CPU-bound; a faster CPU helps more than a faster GPU.
 - **Boots are not fully reliable.** Under memory pressure about one boot in four never presents a frame, and a long session can stop presenting after a few minutes. The page does not sit there silently: it dumps every guest thread when frames stop for 10 s, and a guest thread stuck holding the port's lock is dumped at 20 s and force-exited at 45 s, which returns the tab to the page.
 - Saves live in the browser's storage for this origin; clearing site data removes them.
+
+### Over the internet (measured)
+
+One boot through a Cloudflare quick tunnel (`cloudflared tunnel --url http://127.0.0.1:8100`), headless Chrome, `?lowmem=1&norecover=1`, same build and machine as the localhost column:
+
+| | localhost | public HTTPS via quick tunnel |
+|---|---|---|
+| game code | 226 MB raw → **43.7 MB gzipped** | the same 43.7 MB on the wire, fetched and compiled in **~13 s** |
+| game data before the first frame | 2.44 GB | **2.45 GB** |
+| sustained data rate | disk speed (443 MB/s for a 24 MiB part) | **~2.0–2.4 MB/s** |
+| first frame | **98 s** | **1198 s (~20 min)** |
+| after the first frame | 439 frames, **7.0 fps** | 29 frames, then the tab died |
+
+That boot did render — 1, then 5, 13, 17, 29 frames as GPU memory climbed from 212 MB to 1.6 GB — and then a burst of `[oob] access … skipped` on the main thread, with 9.2 GB committed and 100 MB free on a 15.5 GB machine. It spent twenty minutes streaming while sitting at that memory limit; a host with ~10 GB free is what a public boot needs to survive to gameplay.
+
+Raw rates through the same tunnel: 24 MiB part 4.1 MB/s, 8 MiB range 3.6 MB/s, 1 MiB range 0.74 s (1.4 MB/s). Much of the cost is the block size and the round trip: one 1 MiB request pays ~0.7 s for 1.4 MB/s, while one 8 MiB request moves the same bytes at 3.6 MB/s. Also budget the traffic — each visitor's boot pulls about 2.5 GB through whatever machine serves the files.
 
 ## Legal
 
