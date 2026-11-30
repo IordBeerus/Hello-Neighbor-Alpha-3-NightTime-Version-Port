@@ -574,6 +574,201 @@ if (ENVIRONMENT_IS_NODE) {
 }))();
 
 // end include: C:\Users\raypo\Downloads\Compressed\UEWASM-main\runtime\web\uew_save.js
+// include: C:\Users\raypo\Downloads\Compressed\UEWASM-main\runtime\web\uew_debug.js
+// Debug panel: Insert shows it. Live numbers, switches that apply on reload, and tools that save a log, dump the
+// green threads or capture a frame to a file.
+((() => {
+  if (typeof ENVIRONMENT_IS_PTHREAD != "undefined" && ENVIRONMENT_IS_PTHREAD) return;
+  // page-side only; worker threads skip it
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const q = new URLSearchParams(location.search);
+  if (q.get("capture") === "1") window.uewCaptureFrame = 1 << 30;
+  // every console line, so the whole session can be saved even when the console drops or truncates it
+  const lines = [];
+  const keep = args => {
+    lines.push(`${(performance.now() / 1e3).toFixed(1)} ${Array.from(args).map(a => typeof a === "string" ? a : String(a)).join(" ")}`);
+    if (lines.length > 2e5) lines.splice(0, 5e4);
+  };
+  for (const k of [ "log", "warn", "error" ]) {
+    const orig = console[k].bind(console);
+    console[k] = (...a) => {
+      keep(a);
+      orig(...a);
+    };
+  }
+  const save = (name, text, type) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([ text ], {
+      type
+    }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5e3);
+  };
+  const stamp = () => (new Date).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const SWITCHES = [ [ "swvideo", "Software video decoding" ], [ "syncshaders", "Compile shaders when first drawn" ], [ "skipshaders", "Drop draws while shaders compile (can lose effects)" ], [ "syncreadback", "Wait for every GPU readback" ], [ "noresolve", "Skip ResolveSubresource" ], [ "capture", "Enable frame capture" ] ];
+  let panel = null, timer = 0;
+  // UE developer console: the runtime attaches UE's own console to the game viewport once the engine is up, so it retries
+  // until then. The result line comes from the runtime log.
+  const conAuto = () => {
+    try {
+      return localStorage.getItem("uewConsole") === "1";
+    } catch (e) {
+      return false;
+    }
+  };
+  let conTimer = 0;
+  const console_on = say => {
+    if (conTimer) return;
+    let tries = 0;
+    const go = () => {
+      if (!window.Module || !Module._uew_ue_console) return;
+      const ok = Module._uew_ue_console();
+      const last = lines.filter(l => l.includes("[ue console]")).pop() || "";
+      say && say(last.replace(/.*\[ue console\] /, "UE console: "));
+      if (ok || ++tries > 60) {
+        clearInterval(conTimer);
+        conTimer = 0;
+      }
+    };
+    conTimer = setInterval(go, 3e3);
+    go();
+  };
+  // after a reload the panel may never be opened: start it from here when asked to
+  if (conAuto()) setTimeout(() => console_on(null), 5e3);
+  const css = `#uewdbg{position:fixed;right:8px;top:8px;z-index:10;width:360px;max-height:calc(100% - 16px);overflow:auto;\n    background:#101418ee;color:#dde;border:1px solid #3a4652;border-radius:6px;font:12px ui-monospace,Consolas,monospace;padding:10px}\n    #uewdbg h3{margin:0 0 6px;font:600 13px system-ui,sans-serif;color:#9fd}#uewdbg button{font:12px system-ui,sans-serif;margin:2px 4px 2px 0;\n    padding:4px 8px;background:#243040;color:#dde;border:1px solid #3a4652;border-radius:4px;cursor:pointer}#uewdbg button:hover{background:#2e3e52}\n    #uewdbg label{display:block;margin:2px 0;cursor:pointer}#uewdbg pre{white-space:pre-wrap;margin:4px 0;color:#bbc;font-size:11px}\n    #uewdbg .sec{margin-top:8px;border-top:1px solid #2a343e;padding-top:6px}`;
+  const build = () => {
+    const st = document.createElement("style");
+    st.textContent = css;
+    document.head.appendChild(st);
+    panel = document.createElement("div");
+    panel.id = "uewdbg";
+    panel.innerHTML = `<h3>UEWASM debug <span style="color:#778;font-weight:400">(Insert closes)</span></h3>\n      <pre id="uewdbg-live">…</pre>\n      <div class="sec"><b>Game speed</b> (sound is muted above 1x)<br>\n        ${[ 1, 2, 4, 8 ].map(v => `<button data-speed="${v}">${v}x</button>`).join("")}</div>\n      <div class="sec"><b>Unreal Engine</b><br>\n        <button id="uewdbg-con">Enable UE dev console</button>\n        <label><input type="checkbox" id="uewdbg-conauto"> Enable it on every launch</label></div>\n      <div class="sec"><b>Switches</b> (apply on reload)\n        ${SWITCHES.map(([k, t]) => `<label><input type="checkbox" data-k="${k}" ${q.get(k) === "1" ? "checked" : ""}> ${t}</label>`).join("")}\n        <button id="uewdbg-reload">Reload with these</button></div>\n      <div class="sec"><b>Tools</b><br>\n        <button id="uewdbg-log">Save log</button><button id="uewdbg-thr">Dump threads</button><button id="uewdbg-cap">Capture frame</button>\n        <br><button id="uewdbg-sexp">Export saves</button><button id="uewdbg-simp">Import saves</button>\n        <input id="uewdbg-sfile" type="file" accept=".json" style="display:none">\n        <pre id="uewdbg-msg"></pre></div>\n      <div class="sec"><b>Recent hitches</b><pre id="uewdbg-hitch"></pre></div>`;
+    document.body.appendChild(panel);
+    for (const ev of [ "mousedown", "mouseup", "click", "keydown", "keyup", "wheel" ]) panel.addEventListener(ev, e => e.stopPropagation());
+    const msg = t => {
+      panel.querySelector("#uewdbg-msg").textContent = t;
+    };
+    for (const b of panel.querySelectorAll("button[data-speed]")) b.onclick = () => {
+      if (!window.Module || !Module._uew_set_speed) return msg("game not running yet");
+      Module._uew_set_speed(+b.dataset.speed);
+      window.uewSpeed = +b.dataset.speed;
+      msg(`game speed ${b.dataset.speed}x`);
+    };
+    const auto = panel.querySelector("#uewdbg-conauto");
+    auto.checked = conAuto();
+    auto.onchange = () => {
+      try {
+        localStorage.setItem("uewConsole", auto.checked ? "1" : "");
+      } catch (e) {}
+      if (auto.checked) console_on(msg);
+    };
+    panel.querySelector("#uewdbg-con").onclick = () => console_on(msg);
+    panel.querySelector("#uewdbg-reload").onclick = () => {
+      const p = new URLSearchParams(location.search);
+      for (const box of panel.querySelectorAll("input[data-k]")) box.checked ? p.set(box.dataset.k, "1") : p.delete(box.dataset.k);
+      location.search = p.toString();
+    };
+    panel.querySelector("#uewdbg-log").onclick = () => {
+      save(`uewasm-log-${stamp()}.txt`, lines.join("\n"), "text/plain");
+      msg(`saved ${lines.length} lines`);
+    };
+    panel.querySelector("#uewdbg-thr").onclick = () => {
+      if (!window.Module || !Module._uew_threads) return msg("game not running yet");
+      Module._uew_threads();
+      msg("thread list written to the log (Save log to keep it)");
+    };
+    // the whole save folder (game saves and settings) as one JSON file, and back
+    panel.querySelector("#uewdbg-sexp").onclick = () => {
+      const root = window.Module && Module.uewSave;
+      if (!root || typeof FS === "undefined") return msg("no save folder");
+      const out = {};
+      const walk = d => {
+        for (const n of FS.readdir(d)) {
+          if (n === "." || n === "..") continue;
+          const p = d + "/" + n;
+          if (FS.isDir(FS.stat(p).mode)) walk(p); else {
+            const b = FS.readFile(p);
+            let s = "";
+            for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+            out[p.slice(root.length + 1)] = btoa(s);
+          }
+        }
+      };
+      walk(root);
+      save(`uewasm-saves-${stamp()}.json`, JSON.stringify(out), "application/json");
+      msg(`exported ${Object.keys(out).length} files`);
+    };
+    const pick = panel.querySelector("#uewdbg-sfile");
+    panel.querySelector("#uewdbg-simp").onclick = () => pick.click();
+    pick.onchange = async () => {
+      const f = pick.files[0];
+      if (!f) return;
+      const root = Module.uewSave, files = JSON.parse(await f.text());
+      for (const [rel, b64] of Object.entries(files)) {
+        const p = root + "/" + rel, bin = atob(b64), a = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+        FS.mkdirTree(p.slice(0, p.lastIndexOf("/")));
+        FS.writeFile(p, a);
+      }
+      msg(`imported ${Object.keys(files).length} files; reloading`);
+      FS.syncfs(false, () => location.reload());
+    };
+    panel.querySelector("#uewdbg-cap").onclick = () => {
+      const g = window.Module && Module.uewg;
+      if (!g) return msg("game not running yet");
+      if (q.get("capture") !== "1") return msg("tick 'Enable frame capture' and reload first");
+      Module.uewgCaptured = null;
+      window.uewCaptureFrame = g.frames + 3;
+      msg("capturing…");
+      const wait = setInterval(() => {
+        if (!Module.uewgCaptured) return;
+        clearInterval(wait);
+        save(`uewasm-frame-${stamp()}.json`, JSON.stringify(Module.uewgCaptured), "application/json");
+        msg("frame saved");
+      }, 250);
+    };
+  };
+  let lastN = 0, lastT = performance.now();
+  const refresh = () => {
+    if (!panel || panel.style.display === "none") return;
+    const now = performance.now(), n = (window.Module && Module.uewPresents) || 0;
+    const fps = (n - lastN) * 1e3 / Math.max(1, now - lastT);
+    lastN = n;
+    lastT = now;
+    const g = window.Module && Module.uewg, V = window.Module && Module.uewVpx;
+    const gpu = (lines.find(l => l.includes("[webgpu] GPU:")) || "").replace(/.*GPU: /, "").replace(/;.*/, "") || "?";
+    const heap = typeof (growMemViews(), HEAPU8) !== "undefined" ? ((growMemViews(), 
+    HEAPU8).length / 1048576).toFixed(0) + " MB" : "?";
+    panel.querySelector("#uewdbg-live").textContent = `FPS ${fps.toFixed(0)}   frames ${n}\nGPU ${gpu}${g && g.lost ? `\nGPU DEVICE LOST (${g.lost.reason}): reload the page` : ""}\nshaders compiling ${g ? g.pendingPipes || 0 : 0}   draws skipped ${g && g.skip ? g.skip.nopipe : 0}\n` + `speed ${window.uewSpeed || 1}x\n` + `video ${V ? `hardware, ${V.s.size} open stream(s)` : q.get("swvideo") === "1" ? "software (switch)" : "software"}\nwasm memory ${heap}`;
+    panel.querySelector("#uewdbg-hitch").textContent = lines.filter(l => l.includes("[hitch]") || l.includes("[watchdog]")).slice(-6).join("\n") || "none";
+  };
+  const toggle = () => {
+    if (!panel) build(); else panel.style.display = panel.style.display === "none" ? "" : "none";
+    clearInterval(timer);
+    if (panel.style.display !== "none") {
+      refresh();
+      timer = setInterval(refresh, 500);
+    }
+  };
+  addEventListener("keydown", e => {
+    if (window.Module && Module.uewDebugPanel === false) return;
+    if (e.code === "Insert") {
+      toggle();
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+  addEventListener("keyup", e => {
+    if (window.Module && Module.uewDebugPanel === false) return;
+    if (e.code === "Insert") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+}))();
+
+// end include: C:\Users\raypo\Downloads\Compressed\UEWASM-main\runtime\web\uew_debug.js
 var programArgs = [];
 
 var thisProgram = "./this.program";
@@ -9957,16 +10152,20 @@ function __asyncjs__host_frame_yield() {
 }
 
 // Imports from the Wasm binary.
-var _malloc, _free, _fflush, _uew_ctx_start, __emscripten_stack_restore, _emscripten_stack_get_current, _main, _uew_threads, __emscripten_tls_init, _pthread_self, ___funcs_on_exit, __emscripten_thread_init, ___set_thread_state, __emscripten_thread_crashed, __emscripten_run_js_on_main_thread_done, __emscripten_run_js_on_main_thread, __emscripten_thread_free_data, __emscripten_thread_exit, __emscripten_check_mailbox, _emscripten_stack_set_limits, __emscripten_stack_alloc, __indirect_function_table, wasmTable;
+var _malloc, _free, _uew_d3d9_trace, _fflush, _uew_ue_console, _uew_set_speed, _uew_ctx_start, __emscripten_stack_restore, _emscripten_stack_get_current, _main, _uew_set_trace, _uew_threads, __emscripten_tls_init, _pthread_self, ___funcs_on_exit, __emscripten_thread_init, ___set_thread_state, __emscripten_thread_crashed, __emscripten_run_js_on_main_thread_done, __emscripten_run_js_on_main_thread, __emscripten_thread_free_data, __emscripten_thread_exit, __emscripten_check_mailbox, _emscripten_stack_set_limits, __emscripten_stack_alloc, __indirect_function_table, wasmTable;
 
 function assignWasmExports(wasmExports) {
   _malloc = wasmExports["malloc"];
   _free = wasmExports["free"];
+  _uew_d3d9_trace = Module["_uew_d3d9_trace"] = wasmExports["uew_d3d9_trace"];
   _fflush = wasmExports["fflush"];
+  _uew_ue_console = Module["_uew_ue_console"] = wasmExports["uew_ue_console"];
+  _uew_set_speed = Module["_uew_set_speed"] = wasmExports["uew_set_speed"];
   _uew_ctx_start = Module["_uew_ctx_start"] = wasmExports["uew_ctx_start"];
   __emscripten_stack_restore = wasmExports["_emscripten_stack_restore"];
   _emscripten_stack_get_current = wasmExports["emscripten_stack_get_current"];
   _main = Module["_main"] = wasmExports["__main_argc_argv"];
+  _uew_set_trace = Module["_uew_set_trace"] = wasmExports["uew_set_trace"];
   _uew_threads = Module["_uew_threads"] = wasmExports["uew_threads"];
   __emscripten_tls_init = wasmExports["_emscripten_tls_init"];
   _pthread_self = wasmExports["pthread_self"];
