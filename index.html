@@ -103,9 +103,11 @@
     onRuntimeInitialized: () => { status.textContent = ""; },
   };
   // main carries the code only: the game's data/ tree lives on the gh-pages
-  // branch. Vercel deploys main, so point its data reads at that copy.
+  // branch. Read it through raw.githubusercontent.com, not GitHub Pages:
+  // Pages gzip-encodes the parts, and a Range then slices the gzip stream
+  // instead of the part, which breaks every mid-part block read.
   if (location.hostname.endsWith(".vercel.app"))
-    Module.uewDataUrl = "https://iordbeerus.github.io/Hello-Neighbor-Alpha-3-NightTime-Version-Port/data/";
+    Module.uewDataUrl = "https://raw.githubusercontent.com/IordBeerus/Hello-Neighbor-Alpha-3-NightTime-Version-Port/gh-pages/data/";
   if (parts.length) {
     // the parts download together and are fed in order to a streaming compile, which runs while they arrive
     Module.instantiateWasm = (imports, done) => {
