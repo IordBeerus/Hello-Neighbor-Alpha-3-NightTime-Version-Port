@@ -102,6 +102,10 @@
     setStatus: t => { if (t) status.textContent = t; },
     onRuntimeInitialized: () => { status.textContent = ""; },
   };
+  // main carries the code only: the game's data/ tree lives on the gh-pages
+  // branch. Vercel deploys main, so point its data reads at that copy.
+  if (location.hostname.endsWith(".vercel.app"))
+    Module.uewDataUrl = "https://iordbeerus.github.io/Hello-Neighbor-Alpha-3-NightTime-Version-Port/data/";
   if (parts.length) {
     // the parts download together and are fed in order to a streaming compile, which runs while they arrive
     Module.instantiateWasm = (imports, done) => {
